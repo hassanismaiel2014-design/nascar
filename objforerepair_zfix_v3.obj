@@ -1,3 +1,5 @@
+# ROBLOX MODULAR IMPORT: use the matching objforerepair_zfix_v3.gltf file for separate MeshParts.
+# This OBJ retains its named object groups as a source/interchange copy. For Roblox multi-mesh hierarchy import, use glTF and keep Merge Meshes OFF.
 # Modular OBJ for Roblox Studio: independent object groups for easier selection and recoloring.
 # Road deck split into sequential aligned sections; original layout and venue objects retained.
 # Full-course guardrail beams and support posts added along both road edges.
