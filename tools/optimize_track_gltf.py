@@ -174,6 +174,10 @@ def main() -> None:
         raise ValueError("Expected the track's existing embedded binary buffer")
     source_binary = base64.b64decode(buffer_uri.split(",", 1)[1])
 
+    # Run geometry audits against the original accessor table before remapping IDs.
+    triangles, degenerate, small = collision_area_audit(gltf, source_binary)
+    guardrails = guardrail_audit(gltf, source_binary)
+
     node_by_mesh = {node["mesh"]: node for node in gltf["nodes"] if "mesh" in node}
     output_binary = bytearray()
     new_views = []
@@ -249,8 +253,6 @@ def main() -> None:
                 "collision": is_collision,
             }
 
-    triangles, degenerate, small = collision_area_audit(gltf, source_binary)
-    guardrails = guardrail_audit(gltf, source_binary)
     road_collision_count = role_counts.get("road_collision", 0)
     guardrail_collision_count = role_counts.get("guardrail_collision", 0)
     if road_collision_count != 540 or guardrail_collision_count != 436:
