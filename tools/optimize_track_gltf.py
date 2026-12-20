@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild the existing embedded GLTF export without changing its circuit geometry.
+"""Rebuild the existing GLTF export without changing its circuit geometry.
 
 The script preserves position and index buffers byte-for-byte, removes normals from
 physics-only meshes, stores visual normals as normalized signed bytes, and writes
