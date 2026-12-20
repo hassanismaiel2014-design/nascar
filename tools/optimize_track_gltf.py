@@ -5,6 +5,7 @@ The script preserves position and index buffers byte-for-byte, removes normals f
 physics-only meshes, stores visual normals as normalized signed bytes, and writes
 role/audit metadata for the Roblox import workflow. Standard-library only.
 """
+# Trigger regeneration through the repository workflow when this source changes.
 from __future__ import annotations
 import base64
 import json
