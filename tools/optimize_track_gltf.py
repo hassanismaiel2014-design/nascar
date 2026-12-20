@@ -44,9 +44,10 @@ def role_for(name: str) -> str:
     return "unclassified"
 
 
-def accessor_bytes(gltf: dict, binary: bytes, accessor_id: int) -> bytes:
+def accessor_bytes(gltf: dict, binaries: list[bytes], accessor_id: int) -> bytes:
     accessor = gltf["accessors"][accessor_id]
     view = gltf["bufferViews"][accessor["bufferView"]]
+    binary = binaries[view.get("buffer", 0)]
     offset = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
     if "byteStride" in view:
         raise ValueError("Interleaved source accessor is not expected in this track export")
@@ -58,16 +59,16 @@ def accessor_bytes(gltf: dict, binary: bytes, accessor_id: int) -> bytes:
     return binary[offset:offset + length]
 
 
-def read_vec3(gltf: dict, binary: bytes, accessor_id: int) -> list[tuple[float, float, float]]:
-    raw = accessor_bytes(gltf, binary, accessor_id)
+def read_vec3(gltf: dict, binaries: list[bytes], accessor_id: int) -> list[tuple[float, float, float]]:
+    raw = accessor_bytes(gltf, binaries, accessor_id)
     count = gltf["accessors"][accessor_id]["count"]
     values = struct.unpack("<" + "f" * (count * 3), raw)
     return [tuple(values[i:i + 3]) for i in range(0, len(values), 3)]
 
 
-def read_indices(gltf: dict, binary: bytes, accessor_id: int) -> list[int]:
+def read_indices(gltf: dict, binaries: list[bytes], accessor_id: int) -> list[int]:
     accessor = gltf["accessors"][accessor_id]
-    raw = accessor_bytes(gltf, binary, accessor_id)
+    raw = accessor_bytes(gltf, binaries, accessor_id)
     if accessor["componentType"] == 5123:
         return list(struct.unpack("<" + "H" * accessor["count"], raw))
     if accessor["componentType"] == 5125:
@@ -85,7 +86,7 @@ def aligned_append(output: bytearray, views: list, data: bytes, target: int) -> 
     return view_id
 
 
-def collision_area_audit(gltf: dict, binary: bytes) -> tuple[int, int, int]:
+def collision_area_audit(gltf: dict, binaries: list[bytes]) -> tuple[int, int, int]:
     triangle_count = 0
     degenerate_count = 0
     small_count = 0
@@ -93,8 +94,8 @@ def collision_area_audit(gltf: dict, binary: bytes) -> tuple[int, int, int]:
         if not mesh.get("name", "").startswith("COLLISION_ROAD_"):
             continue
         primitive = mesh["primitives"][0]
-        vertices = read_vec3(gltf, binary, primitive["attributes"]["POSITION"])
-        indices = read_indices(gltf, binary, primitive["indices"])
+        vertices = read_vec3(gltf, binaries, primitive["attributes"]["POSITION"])
+        indices = read_indices(gltf, binaries, primitive["indices"])
         for offset in range(0, len(indices), 3):
             p0, p1, p2 = (vertices[indices[offset + j]] for j in range(3))
             u = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
@@ -113,14 +114,14 @@ def collision_area_audit(gltf: dict, binary: bytes) -> tuple[int, int, int]:
     return triangle_count, degenerate_count, small_count
 
 
-def guardrail_audit(gltf: dict, binary: bytes) -> dict:
+def guardrail_audit(gltf: dict, binaries: list[bytes]) -> dict:
     node_by_mesh = {node["mesh"]: node for node in gltf["nodes"] if "mesh" in node}
     road_edge_points = []
     for mesh_id, mesh in enumerate(gltf["meshes"]):
         node = node_by_mesh.get(mesh_id, {})
         name = node.get("name", mesh.get("name", ""))
         if name.startswith("01_ROAD_DECK"):
-            for point in read_vec3(gltf, binary, mesh["primitives"][0]["attributes"]["POSITION"]):
+            for point in read_vec3(gltf, binaries, mesh["primitives"][0]["attributes"]["POSITION"]):
                 if point[1] > 5.0:
                     road_edge_points.append(point)
 
@@ -132,7 +133,7 @@ def guardrail_audit(gltf: dict, binary: bytes) -> dict:
         name = node.get("name", mesh.get("name", ""))
         if not name.startswith("06B_GUARDRAIL_SUPPORT_POSTS"):
             continue
-        vertices = read_vec3(gltf, binary, mesh["primitives"][0]["attributes"]["POSITION"])
+        vertices = read_vec3(gltf, binaries, mesh["primitives"][0]["attributes"]["POSITION"])
         support_groups += 1
         for start in range(0, len(vertices), 8):
             post = vertices[start:start + 8]
@@ -170,14 +171,20 @@ def main() -> None:
     gltf = json.loads(GLTF_PATH.read_text(encoding="utf-8"))
     if gltf.get("asset", {}).get("version") != "2.0":
         raise ValueError("Expected a glTF 2.0 asset")
-    buffer_uri = gltf["buffers"][0]["uri"]
-    if not buffer_uri.startswith("data:application/octet-stream;base64,"):
-        raise ValueError("Expected the track's existing embedded binary buffer")
-    source_binary = base64.b64decode(buffer_uri.split(",", 1)[1])
+    source_binaries = []
+    for buffer_info in gltf["buffers"]:
+        buffer_uri = buffer_info["uri"]
+        if buffer_uri.startswith("data:application/octet-stream;base64,"):
+            binary = base64.b64decode(buffer_uri.split(",", 1)[1])
+        else:
+            binary = (ROOT / buffer_uri).read_bytes()
+        if len(binary) != buffer_info["byteLength"]:
+            raise ValueError(f"Buffer length mismatch for {buffer_uri}")
+        source_binaries.append(binary)
 
     # Run geometry audits against the original accessor table before remapping IDs.
-    triangles, degenerate, small = collision_area_audit(gltf, source_binary)
-    guardrails = guardrail_audit(gltf, source_binary)
+    triangles, degenerate, small = collision_area_audit(gltf, source_binaries)
+    guardrails = guardrail_audit(gltf, source_binaries)
 
     node_by_mesh = {node["mesh"]: node for node in gltf["nodes"] if "mesh" in node}
     output_binary = bytearray()
@@ -199,7 +206,7 @@ def main() -> None:
             old_position = gltf["accessors"][position_id]
             position_view = aligned_append(
                 output_binary, new_views,
-                accessor_bytes(gltf, source_binary, position_id), 34962,
+                accessor_bytes(gltf, source_binaries, position_id), 34962,
             )
             new_position = dict(old_position)
             new_position.update({"bufferView": position_view, "byteOffset": 0})
@@ -213,7 +220,7 @@ def main() -> None:
                     removed_collision_normals += 1
                 else:
                     old_normal = gltf["accessors"][normal_id]
-                    raw = accessor_bytes(gltf, source_binary, normal_id)
+                    raw = accessor_bytes(gltf, source_binaries, normal_id)
                     values = struct.unpack("<" + "f" * (old_normal["count"] * 3), raw)
                     quantized = bytes(
                         (int(round(max(-1.0, min(1.0, value)) * 127)) & 0xFF)
@@ -236,7 +243,7 @@ def main() -> None:
             old_index = gltf["accessors"][index_id]
             index_view = aligned_append(
                 output_binary, new_views,
-                accessor_bytes(gltf, source_binary, index_id), 34963,
+                accessor_bytes(gltf, source_binaries, index_id), 34963,
             )
             new_index = dict(old_index)
             new_index.update({"bufferView": index_view, "byteOffset": 0})
