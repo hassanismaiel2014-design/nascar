@@ -86,3 +86,63 @@ print("unmatched MeshParts:", unmatched)
 if (counts["COLLISION_ROAD_"] or 0) ~= 540 then warn("Expected 540 COLLISION_ROAD_ pieces - did the whole file import?") end
 if (counts["COLLISION_GUARDRAIL_"] or 0) ~= 436 then warn("Expected 436 COLLISION_GUARDRAIL_ pieces - did the whole file import?") end
 if unmatched > 0 then warn("Some MeshParts did not match a RULES prefix; inspect their names before racing.") end
+
+-- Independent post-configuration audit. This runs in Roblox Studio against the
+-- imported MeshParts and reports actual properties after the setup pass.
+local audit = {
+	roadCollision = 0,
+	guardrailCollision = 0,
+	roadFailures = 0,
+	guardrailFailures = 0,
+	visualMeshes = 0,
+	visualFailures = 0,
+}
+
+for _, inst in ipairs(root:GetDescendants()) do
+	if inst:IsA("MeshPart") then
+		local name = inst.Name
+		if string.sub(name, 1, #"COLLISION_ROAD_") == "COLLISION_ROAD_" then
+			audit.roadCollision += 1
+			if not inst.CanCollide or not inst.CanQuery or not inst.Anchored
+				or inst.Transparency < 0.999 or inst.CollisionFidelity ~= PRECISE then
+				audit.roadFailures += 1
+			end
+		elseif string.sub(name, 1, #"COLLISION_GUARDRAIL_") == "COLLISION_GUARDRAIL_" then
+			audit.guardrailCollision += 1
+			if not inst.CanCollide or not inst.CanQuery or not inst.Anchored
+				or inst.Transparency < 0.999 or inst.CollisionFidelity ~= HULL then
+				audit.guardrailFailures += 1
+			end
+		elseif string.sub(name, 1, #"01_ROAD_DECK") == "01_ROAD_DECK"
+			or string.sub(name, 1, #"02_EDGE_LINE") == "02_EDGE_LINE"
+			or string.sub(name, 1, #"03A_RED_CURB") == "03A_RED_CURB"
+			or string.sub(name, 1, #"03B_WHITE_CURB") == "03B_WHITE_CURB"
+			or string.sub(name, 1, #"04_DASH") == "04_DASH"
+			or string.sub(name, 1, #"05_JUMP_APPROACH") == "05_JUMP_APPROACH"
+			or string.sub(name, 1, #"06B_") == "06B_"
+			or string.sub(name, 1, #"06_") == "06_"
+			or string.sub(name, 1, #"07_") == "07_"
+			or string.sub(name, 1, #"08_") == "08_"
+			or string.sub(name, 1, #"90_START_FINISH") == "90_START_FINISH" then
+			audit.visualMeshes += 1
+			if inst.CanCollide or inst.CanQuery or not inst.Anchored then
+				audit.visualFailures += 1
+			end
+		end
+	end
+end
+
+print(string.format("ROAD COLLISION: %d/540; failures: %d", audit.roadCollision, audit.roadFailures))
+print(string.format("GUARDRAIL COLLISION: %d/436; failures: %d", audit.guardrailCollision, audit.guardrailFailures))
+print(string.format("VISUAL MESHES: %d; failures: %d", audit.visualMeshes, audit.visualFailures))
+
+if audit.roadCollision ~= 540 or audit.roadFailures > 0 then
+	warn("ROAD COLLISION AUDIT FAILED. Do not treat the road colliders as verified.")
+end
+if audit.guardrailCollision ~= 436 or audit.guardrailFailures > 0 then
+	warn("GUARDRAIL COLLISION AUDIT FAILED. Do not treat the guardrail colliders as verified.")
+end
+if audit.visualFailures > 0 then
+	warn("VISUAL MESH AUDIT FAILED. Some visual objects are still collidable/queryable or unanchored.")
+end
+
