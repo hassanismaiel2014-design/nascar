@@ -8,10 +8,11 @@ local RAIL    = PhysicalProperties.new(1, 0.30, 0.15, 1, 1)
 local RUBBER  = PhysicalProperties.new(1, 0.90, 0.10, 1, 1)
 
 local HULL, BOX = Enum.CollisionFidelity.Hull, Enum.CollisionFidelity.Box
+local PRECISE = Enum.CollisionFidelity.PreciseConvexDecomposition
 
 
 local RULES = {
-	{ "COLLISION_ROAD_",       { collide = true,  fidelity = HULL, hidden = true, phys = ASPHALT } },
+	{ "COLLISION_ROAD_",       { collide = true,  fidelity = PRECISE, hidden = true, phys = ASPHALT } },
 	{ "COLLISION_GUARDRAIL_",  { collide = true,  fidelity = HULL, hidden = true, phys = RAIL } },
 	{ "01_ROAD_DECK",          { visual = true, material = Enum.Material.Asphalt, color = Color3.fromRGB(56, 56, 60) } },
 	{ "02_EDGE_LINE",          { visual = true, material = Enum.Material.SmoothPlastic, color = Color3.fromRGB(245, 245, 245) } },
@@ -44,6 +45,7 @@ end
 
 local recording = ChangeHistoryService:TryBeginRecording("Track physics setup")
 local counts, unmatched = {}, 0
+local collisionParts = 0
 
 for _, inst in ipairs(root:GetDescendants()) do
 	if inst:IsA("MeshPart") then
@@ -52,6 +54,7 @@ for _, inst in ipairs(root:GetDescendants()) do
 			if string.sub(inst.Name, 1, #r[1]) == r[1] then rule = r[2]; counts[r[1]] = (counts[r[1]] or 0) + 1; break end
 		end
 		if rule then
+			if rule.collide then collisionParts += 1 end
 			inst.Anchored = true
 			inst.CanTouch = false
 			inst.Massless = true
@@ -78,6 +81,8 @@ if recording then ChangeHistoryService:FinishRecording(recording, Enum.FinishRec
 
 print("---- track physics setup ----")
 for _, r in ipairs(RULES) do print(string.format("%-24s %d", r[1], counts[r[1]] or 0)) end
+print("collision MeshParts:", collisionParts)
 print("unmatched MeshParts:", unmatched)
 if (counts["COLLISION_ROAD_"] or 0) ~= 540 then warn("Expected 540 COLLISION_ROAD_ pieces - did the whole file import?") end
 if (counts["COLLISION_GUARDRAIL_"] or 0) ~= 436 then warn("Expected 436 COLLISION_GUARDRAIL_ pieces - did the whole file import?") end
+if unmatched > 0 then warn("Some MeshParts did not match a RULES prefix; inspect their names before racing.") end
